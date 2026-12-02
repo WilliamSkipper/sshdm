@@ -59,21 +59,6 @@ impl AppLauncher {
                 description: "System info & OS ASCII art".into(),
                 target: LaunchTarget::BuiltInBrag,
             },
-            LauncherEntry {
-                label: "btop".into(),
-                description: "Run btop inside a terminal window".into(),
-                target: LaunchTarget::Command("btop".into()),
-            },
-            LauncherEntry {
-                label: "htop".into(),
-                description: "Run htop inside a terminal window".into(),
-                target: LaunchTarget::Command("htop".into()),
-            },
-            LauncherEntry {
-                label: "nvim".into(),
-                description: "Run Neovim inside a terminal window".into(),
-                target: LaunchTarget::Command("nvim".into()),
-            },
         ];
         let mut launcher = Self {
             open: false,

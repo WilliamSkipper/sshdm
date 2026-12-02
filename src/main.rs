@@ -86,10 +86,9 @@ fn main() -> io::Result<()> {
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableBracketedPaste)?;
-    if enable_mouse {
-        execute!(stdout, EnableMouseCapture)?;
-    }
+    execute!(stdout, EnterAlternateScreen)?;
+    let _ = execute!(stdout, EnableBracketedPaste);
+    let mouse_enabled = enable_mouse && execute!(stdout, EnableMouseCapture).is_ok();
 
     let mut kitty_pushed = false;
     if enable_kitty
@@ -104,7 +103,7 @@ fn main() -> io::Result<()> {
 
     let _guard = TerminalGuard {
         kitty_pushed,
-        mouse_enabled: enable_mouse,
+        mouse_enabled,
     };
 
     if debug_keys {
@@ -125,14 +124,24 @@ fn main() -> io::Result<()> {
         }
 
         // Wait up to 33ms (~30Hz max idle check for PTY output / clock) and drain all queued events.
-        if event::poll(Duration::from_millis(33))? {
-            while event::poll(Duration::ZERO)? {
-                let ev = event::read()?;
-                desktop.handle_event(ev);
-                if desktop.should_quit {
-                    break;
+        match event::poll(Duration::from_millis(33)) {
+            Ok(true) => {
+                while let Ok(true) = event::poll(Duration::ZERO) {
+                    match event::read() {
+                        Ok(ev) => {
+                            desktop.handle_event(ev);
+                            if desktop.should_quit {
+                                break;
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e),
+                    }
                 }
             }
+            Ok(false) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
         }
 
         let _ = desktop.tick_background();

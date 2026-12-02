@@ -38,6 +38,7 @@ enum FileHit {
     Forward,
     Up,
     Home,
+    ToggleHidden,
     EditPath,
     Breadcrumb(PathBuf),
 }
@@ -452,6 +453,15 @@ impl FileExplorerApp {
             return AppCommand::None;
         }
 
+        // Ctrl+H toggles hidden files like Nautilus.
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('h') | KeyCode::Char('H'))
+        {
+            self.show_hidden = !self.show_hidden;
+            self.reload();
+            return AppCommand::None;
+        }
+
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
@@ -533,6 +543,10 @@ impl FileExplorerApp {
                             FileHit::Forward => self.go_forward(),
                             FileHit::Up => self.go_parent(),
                             FileHit::Home => self.go_home(),
+                            FileHit::ToggleHidden => {
+                                self.show_hidden = !self.show_hidden;
+                                self.reload();
+                            }
                             FileHit::EditPath => {
                                 self.prompt =
                                     PromptMode::GoToPath(self.cwd.to_string_lossy().to_string());
@@ -706,7 +720,7 @@ impl FileExplorerApp {
                 if let Some(msg) = &self.status_msg {
                     format!(" {msg}")
                 } else {
-                    " [Bksp/←] Up  [[] Back  []] Fwd  [Ctrl+L/g] Path  [o] Term  [e] Edit  [n] New  [r] Ren  [d] Del".to_string()
+                    " [Bksp/←] Up  [[] Back  []] Fwd  [.] Hidden  [Ctrl+L/g] Path  [o] Term  [e] Edit  [n] New  [r] Ren  [d] Del".to_string()
                 }
             }
         };
@@ -761,7 +775,7 @@ impl FileExplorerApp {
             }
         }
 
-        // Right-aligned [Path] button
+        // Right-aligned [Hidden] and [Path] buttons
         let path_btn = " Path ";
         let path_w = path_btn.chars().count() as u16;
         let path_x = max_x.saturating_sub(path_w + 1);
@@ -784,8 +798,31 @@ impl FileExplorerApp {
             }
         }
 
-        // Clickable breadcrumb segments between nav buttons and [Path]
-        let crumb_max = path_x.saturating_sub(1);
+        let hidden_btn = " Hidden ";
+        let hidden_w = hidden_btn.chars().count() as u16;
+        let hidden_x = path_x.saturating_sub(hidden_w + 1);
+        let right_edge = if hidden_x > x + 4 {
+            let mut hx = hidden_x;
+            let style = if self.show_hidden {
+                Style::default()
+                    .bg(theme.selection_bg)
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().bg(theme.surface).fg(theme.text_dim)
+            };
+            let len = draw_seg(frame, &mut hx, area.y, path_x, hidden_btn, style);
+            if len > 0 {
+                self.hits
+                    .push((Rect::new(hidden_x, area.y, len, 1), FileHit::ToggleHidden));
+            }
+            hidden_x
+        } else {
+            path_x
+        };
+
+        // Clickable breadcrumb segments between nav buttons and right-aligned buttons
+        let crumb_max = right_edge.saturating_sub(1);
         let crumbs = build_breadcrumbs(&self.cwd);
         x = x.saturating_add(1);
         for (i, (label, path)) in crumbs.into_iter().enumerate() {
