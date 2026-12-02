@@ -25,7 +25,7 @@ pub enum PtySignal {
 pub struct TerminalApp {
     label: String,
     parser: Arc<Mutex<Parser>>,
-    writer: Box<dyn Write + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     exited: Arc<AtomicBool>,
@@ -85,10 +85,12 @@ impl TerminalApp {
             .master
             .try_clone_reader()
             .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| format!("Failed to take PTY writer: {e}"))?;
+        let writer = Arc::new(Mutex::new(
+            pair.master
+                .take_writer()
+                .map_err(|e| format!("Failed to take PTY writer: {e}"))?,
+        ));
+        let writer_clone = Arc::clone(&writer);
 
         let parser = Arc::new(Mutex::new(Parser::new(rows, cols, scrollback)));
         let parser_clone = Arc::clone(&parser);
@@ -97,7 +99,7 @@ impl TerminalApp {
 
         thread::spawn(move || {
             let mut buf = [0u8; 8192];
-            let mut hvp_filter = HvpToCupFilter::default();
+            let mut filter = PtyOutputFilter::default();
             let mut normalized = Vec::with_capacity(8192);
             loop {
                 match reader.read(&mut buf) {
@@ -107,8 +109,30 @@ impl TerminalApp {
                         break;
                     }
                     Ok(n) => {
-                        hvp_filter.process(&buf[..n], &mut normalized);
-                        if let Ok(mut p) = parser_clone.lock() {
+                        filter.process(&buf[..n], &mut normalized, |normalized, query| {
+                            if let Ok(mut p) = parser_clone.lock() {
+                                if !normalized.is_empty() {
+                                    p.process(&normalized);
+                                    normalized.clear();
+                                }
+                                match query {
+                                    PtyQuery::CursorPosition => {
+                                        let (row, col) = p.screen().cursor_position();
+                                        let reply = format!("\x1b[{};{}R", row + 1, col + 1);
+                                        write_to_pty(&writer_clone, reply.as_bytes());
+                                    }
+                                    PtyQuery::DeviceStatus => {
+                                        write_to_pty(&writer_clone, b"\x1b[0n");
+                                    }
+                                    PtyQuery::DeviceAttributes => {
+                                        write_to_pty(&writer_clone, b"\x1b[?62;22c");
+                                    }
+                                }
+                            }
+                        });
+                        if !normalized.is_empty()
+                            && let Ok(mut p) = parser_clone.lock()
+                        {
                             p.process(&normalized);
                         }
                         let _ = notify_tx.send(PtySignal::Dirty);
@@ -214,8 +238,7 @@ impl TerminalApp {
             .unwrap_or(false);
         let bytes = key_event_to_bytes(key, app_cursor);
         if !bytes.is_empty() {
-            let _ = self.writer.write_all(&bytes);
-            let _ = self.writer.flush();
+            write_to_pty(&self.writer, &bytes);
         }
         AppCommand::None
     }
@@ -233,13 +256,15 @@ impl TerminalApp {
             .map(|p| p.screen().bracketed_paste())
             .unwrap_or(false);
         if bracketed {
-            let _ = self.writer.write_all(b"\x1b[200~");
-            let _ = self.writer.write_all(text.as_bytes());
-            let _ = self.writer.write_all(b"\x1b[201~");
+            if let Ok(mut w) = self.writer.lock() {
+                let _ = w.write_all(b"\x1b[200~");
+                let _ = w.write_all(text.as_bytes());
+                let _ = w.write_all(b"\x1b[201~");
+                let _ = w.flush();
+            }
         } else {
-            let _ = self.writer.write_all(text.as_bytes());
+            write_to_pty(&self.writer, text.as_bytes());
         }
-        let _ = self.writer.flush();
     }
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent, inner_area: Rect) {
@@ -264,8 +289,7 @@ impl TerminalApp {
         let rel_col = mouse.column.saturating_sub(inner_area.x);
         let rel_row = mouse.row.saturating_sub(inner_area.y);
         if let Some(bytes) = mouse_event_to_sgr_bytes(mouse, rel_col, rel_row, mode) {
-            let _ = self.writer.write_all(&bytes);
-            let _ = self.writer.flush();
+            write_to_pty(&self.writer, &bytes);
         }
     }
 
@@ -513,14 +537,33 @@ enum FilterState {
     Csi,
 }
 
-/// vt100 0.16 ignores CSI `f` (HVP, used heavily by btop); rewrite `CSI ... f` -> `CSI ... H`.
-#[derive(Debug, Default)]
-struct HvpToCupFilter {
-    state: FilterState,
+fn write_to_pty(writer: &Arc<Mutex<Box<dyn Write + Send>>>, bytes: &[u8]) {
+    if let Ok(mut w) = writer.lock() {
+        let _ = w.write_all(bytes);
+        let _ = w.flush();
+    }
 }
 
-impl HvpToCupFilter {
-    fn process(&mut self, input: &[u8], out: &mut Vec<u8>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PtyQuery {
+    CursorPosition,
+    DeviceStatus,
+    DeviceAttributes,
+}
+
+/// Rewrites `CSI ... f` (HVP) -> `CSI ... H` (CUP) for vt100 0.16 and detects terminal queries
+/// (`CSI 6 n`, `CSI 5 n`, `CSI c` / `CSI 0 c`) so embedded apps receive prompt responses.
+#[derive(Debug, Default)]
+struct PtyOutputFilter {
+    state: FilterState,
+    csi_params: Vec<u8>,
+}
+
+impl PtyOutputFilter {
+    fn process<F>(&mut self, input: &[u8], out: &mut Vec<u8>, mut on_query: F)
+    where
+        F: FnMut(&mut Vec<u8>, PtyQuery),
+    {
         out.clear();
         out.reserve(input.len());
         for &b in input {
@@ -534,6 +577,7 @@ impl HvpToCupFilter {
                 FilterState::Esc => {
                     if b == b'[' {
                         self.state = FilterState::Csi;
+                        self.csi_params.clear();
                     } else {
                         self.state = FilterState::Normal;
                     }
@@ -541,10 +585,25 @@ impl HvpToCupFilter {
                 }
                 FilterState::Csi => {
                     if b.is_ascii_digit() || b == b';' {
+                        if self.csi_params.len() < 32 {
+                            self.csi_params.push(b);
+                        }
                         out.push(b);
                     } else if b == b'f' {
                         self.state = FilterState::Normal;
                         out.push(b'H');
+                    } else if b == b'n' && self.csi_params == b"6" {
+                        self.state = FilterState::Normal;
+                        out.push(b);
+                        on_query(out, PtyQuery::CursorPosition);
+                    } else if b == b'n' && self.csi_params == b"5" {
+                        self.state = FilterState::Normal;
+                        out.push(b);
+                        on_query(out, PtyQuery::DeviceStatus);
+                    } else if b == b'c' && (self.csi_params.is_empty() || self.csi_params == b"0") {
+                        self.state = FilterState::Normal;
+                        out.push(b);
+                        on_query(out, PtyQuery::DeviceAttributes);
                     } else {
                         self.state = FilterState::Normal;
                         out.push(b);
@@ -561,13 +620,34 @@ mod tests {
 
     #[test]
     fn rewrites_hvp_to_cup_across_chunks() {
-        let mut filter = HvpToCupFilter::default();
+        let mut filter = PtyOutputFilter::default();
         let mut out = Vec::new();
+        let mut queries = Vec::new();
 
-        filter.process(b"\x1b[1;1fhello\x1b[12;", &mut out);
+        filter.process(b"\x1b[1;1fhello\x1b[12;", &mut out, |_, q| queries.push(q));
         assert_eq!(&out, b"\x1b[1;1Hhello\x1b[12;");
 
-        filter.process(b"34f\x1b[38;2;1;2;3mworld", &mut out);
+        filter.process(b"34f\x1b[38;2;1;2;3mworld", &mut out, |_, q| queries.push(q));
         assert_eq!(&out, b"34H\x1b[38;2;1;2;3mworld");
+        assert!(queries.is_empty());
+    }
+
+    #[test]
+    fn detects_dsr_and_da_queries_across_chunks() {
+        let mut filter = PtyOutputFilter::default();
+        let mut out = Vec::new();
+        let mut queries = Vec::new();
+
+        filter.process(b"abc\x1b[6", &mut out, |_, q| queries.push(q));
+        assert!(queries.is_empty());
+        filter.process(b"n\x1b[5n\x1b[c", &mut out, |_, q| queries.push(q));
+        assert_eq!(
+            queries,
+            vec![
+                PtyQuery::CursorPosition,
+                PtyQuery::DeviceStatus,
+                PtyQuery::DeviceAttributes,
+            ]
+        );
     }
 }

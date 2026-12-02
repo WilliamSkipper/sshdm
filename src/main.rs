@@ -54,7 +54,17 @@ fn print_help() {
     );
 }
 
-fn main() -> io::Result<()> {
+fn main() {
+    if let Err(err) = run() {
+        let msg = err.to_string();
+        if !msg.contains("cursor position could not be read") {
+            eprintln!("ssh-dm: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print_help();
