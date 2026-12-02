@@ -17,10 +17,22 @@ A self-contained **Terminal Desktop Environment** written in Rust. Designed for 
 
 ## Installation
 
+### Pre-built binary (Linux & macOS)
+Install the latest release into `~/.local/bin` (override with `INSTALL_DIR=/usr/local/bin`):
+```bash
+curl -fsSL https://raw.githubusercontent.com/WilliamSkipper/sshdm/main/install.sh | sh
+```
+
+Or download and extract an archive directly:
+```bash
+curl -fsSL https://github.com/WilliamSkipper/sshdm/releases/latest/download/ssh-dm-linux-x86_64.tar.gz | tar -xz
+./ssh-dm
+```
+
 ### From source
 ```bash
-git clone https://github.com/<your-user>/ssh-dm.git
-cd ssh-dm
+git clone https://github.com/WilliamSkipper/sshdm.git
+cd sshdm
 cargo build --release
 ```
 The compiled binary is at `target/release/ssh-dm` (or install globally with `cargo install --path .`).
