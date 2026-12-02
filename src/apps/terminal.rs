@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use tui_term::widget::PseudoTerminal;
+use tui_term::widget::{Cursor as TermCursor, PseudoTerminal};
 use vt100::{MouseProtocolMode, Parser};
 
 #[derive(Debug, Clone)]
@@ -355,7 +355,7 @@ impl TerminalApp {
         if text.is_empty() {
             return false;
         }
-        copy_via_osc52(&text);
+        copy_to_clipboard(&text);
         true
     }
 
@@ -379,7 +379,9 @@ impl TerminalApp {
         let base_style = Style::default().bg(theme.bg).fg(theme.text);
         frame.render_widget(Paragraph::new("").style(base_style), area);
         if let Ok(p) = self.parser.lock() {
-            let widget = PseudoTerminal::new(p.screen()).style(base_style);
+            let widget = PseudoTerminal::new(p.screen())
+                .style(base_style)
+                .cursor(TermCursor::default().visibility(false));
             frame.render_widget(widget, area);
 
             // PseudoTerminal writes Color::Reset for default terminal cells, which
@@ -648,11 +650,34 @@ fn extract_selected_text(screen: &vt100::Screen, a: (u16, u16), b: (u16, u16)) -
     lines.join("\n")
 }
 
-fn copy_via_osc52(text: &str) {
+fn copy_to_clipboard(text: &str) {
+    // 1. OSC 52 works over SSH in modern terminals (Kitty, Alacritty, WezTerm, Foot, Windows Terminal, iTerm2).
     let encoded = base64_encode(text.as_bytes());
     let mut stdout = std::io::stdout();
-    let _ = write!(stdout, "\x1b]52;c;{encoded}\x07");
+    let _ = write!(stdout, "\x1b]52;c;{encoded}\x1b\\");
     let _ = stdout.flush();
+
+    // 2. Fallback to local clipboard tools when running on a local Wayland/X11/macOS session.
+    for (cmd, args) in [
+        ("wl-copy", &[][..]),
+        ("xclip", &["-selection", "clipboard"][..]),
+        ("xsel", &["--clipboard", "--input"][..]),
+        ("pbcopy", &[][..]),
+    ] {
+        if let Ok(mut child) = std::process::Command::new(cmd)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+            break;
+        }
+    }
 }
 
 fn base64_encode(input: &[u8]) -> String {

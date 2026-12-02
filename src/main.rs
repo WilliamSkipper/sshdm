@@ -5,6 +5,7 @@ mod ui;
 mod wm;
 
 use config::{Config, KittyMode};
+use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -39,7 +40,12 @@ fn restore_terminal(kitty_pushed: bool, mouse_enabled: bool) {
     if mouse_enabled {
         let _ = execute!(stdout, DisableMouseCapture);
     }
-    let _ = execute!(stdout, DisableBracketedPaste, LeaveAlternateScreen);
+    let _ = execute!(
+        stdout,
+        SetCursorStyle::DefaultUserShape,
+        DisableBracketedPaste,
+        LeaveAlternateScreen
+    );
     let _ = disable_raw_mode();
     apps::terminal::cleanup_temp_prompt_files();
 }
@@ -100,7 +106,7 @@ fn run() -> io::Result<()> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
-    let _ = execute!(stdout, EnableBracketedPaste);
+    let _ = execute!(stdout, SetCursorStyle::SteadyBar, EnableBracketedPaste);
     let mouse_enabled = enable_mouse && execute!(stdout, EnableMouseCapture).is_ok();
 
     let mut kitty_pushed = false;
