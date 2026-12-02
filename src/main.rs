@@ -74,6 +74,9 @@ fn run() -> io::Result<()> {
         println!("ssh-dm {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if std::env::var_os("SSH_DM").is_some() {
+        return Ok(());
+    }
     let debug_keys = args.iter().any(|a| a == "--debug-keys");
     let custom_config = args
         .windows(2)
