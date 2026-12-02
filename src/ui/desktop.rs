@@ -266,7 +266,17 @@ impl DesktopApp {
             return;
         }
 
-        let Some(target) = self.hit_map.hit_test(mouse.column, mouse.row) else {
+        let target = self.hit_map.hit_test(mouse.column, mouse.row);
+        if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left))
+            && !matches!(target, Some(HitTarget::WindowBody(_, _)))
+            && let Some(fid) = self.wm.focused_window()
+            && let Some(app) = self.apps.get_mut(&fid)
+        {
+            let cmd = app.handle_mouse(mouse, Rect::default());
+            self.handle_app_command(fid, cmd);
+            return;
+        }
+        let Some(target) = target else {
             return;
         };
 

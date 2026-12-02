@@ -2,7 +2,7 @@ use crate::apps::AppCommand;
 use crate::apps::pty_keys::{key_event_to_bytes, mouse_event_to_sgr_bytes};
 use crate::config::{ThemePalette, is_linux_tty};
 use crate::wm::layout::WindowId;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use portable_pty::{Child, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -34,6 +34,8 @@ pub struct TerminalApp {
     rows: u16,
     scrollback_offset: usize,
     max_scrollback: usize,
+    selection: Option<((u16, u16), (u16, u16))>,
+    selecting: bool,
 }
 
 impl TerminalApp {
@@ -163,6 +165,8 @@ impl TerminalApp {
             rows,
             scrollback_offset: 0,
             max_scrollback: scrollback,
+            selection: None,
+            selecting: false,
         })
     }
 
@@ -211,6 +215,16 @@ impl TerminalApp {
             return AppCommand::None;
         }
 
+        // Ctrl+Shift+C copies active selection via OSC 52 without sending SIGINT.
+        if key
+            .modifiers
+            .contains(KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+            && self.copy_selection()
+        {
+            return AppCommand::None;
+        }
+
         // Shift+PageUp / Shift+PageDown for scrollback navigation.
         if key.modifiers.contains(KeyModifiers::SHIFT) {
             match key.code {
@@ -230,6 +244,8 @@ impl TerminalApp {
         if self.scrollback_offset > 0 {
             self.set_scrollback(0);
         }
+        self.selection = None;
+        self.selecting = false;
 
         let app_cursor = self
             .parser
@@ -277,10 +293,45 @@ impl TerminalApp {
             .map(|p| p.screen().mouse_protocol_mode())
             .unwrap_or(MouseProtocolMode::None);
 
-        if matches!(mode, MouseProtocolMode::None) {
+        let rel_col = mouse
+            .column
+            .saturating_sub(inner_area.x)
+            .min(inner_area.width.saturating_sub(1));
+        let rel_row = mouse
+            .row
+            .saturating_sub(inner_area.y)
+            .min(inner_area.height.saturating_sub(1));
+
+        // Shift+mouse or non-mouse-reporting apps use built-in selection + OSC 52 copy.
+        let use_local_selection =
+            matches!(mode, MouseProtocolMode::None) || mouse.modifiers.contains(KeyModifiers::SHIFT);
+
+        if use_local_selection {
             match mouse.kind {
                 MouseEventKind::ScrollUp => self.scroll_by(3),
                 MouseEventKind::ScrollDown => self.scroll_by(-3),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    self.selection = Some(((rel_row, rel_col), (rel_row, rel_col)));
+                    self.selecting = true;
+                }
+                MouseEventKind::Drag(MouseButton::Left) if self.selecting => {
+                    if let Some((start, _)) = self.selection {
+                        self.selection = Some((start, (rel_row, rel_col)));
+                    }
+                }
+                MouseEventKind::Up(MouseButton::Left) if self.selecting => {
+                    self.selecting = false;
+                    if let Some((start, end)) = self.selection {
+                        if start == end {
+                            self.selection = None;
+                        } else {
+                            self.copy_selection();
+                        }
+                    }
+                }
+                MouseEventKind::Down(MouseButton::Right) => {
+                    self.copy_selection();
+                }
                 _ => {}
             }
             return;
@@ -291,6 +342,21 @@ impl TerminalApp {
         if let Some(bytes) = mouse_event_to_sgr_bytes(mouse, rel_col, rel_row, mode) {
             write_to_pty(&self.writer, &bytes);
         }
+    }
+
+    fn copy_selection(&self) -> bool {
+        let Some((start, end)) = self.selection else {
+            return false;
+        };
+        let Ok(p) = self.parser.lock() else {
+            return false;
+        };
+        let text = extract_selected_text(p.screen(), start, end);
+        if text.is_empty() {
+            return false;
+        }
+        copy_via_osc52(&text);
+        true
     }
 
     fn scroll_by(&mut self, delta: isize) {
@@ -318,15 +384,23 @@ impl TerminalApp {
 
             // PseudoTerminal writes Color::Reset for default terminal cells, which
             // makes the outer terminal transparent; replace Reset with theme colors.
+            let sel = self.selection.map(|(a, b)| normalize_selection(a, b));
             let buf = frame.buffer_mut();
             for y in area.y..area.y.saturating_add(area.height) {
+                let rel_r = y - area.y;
                 for x in area.x..area.x.saturating_add(area.width) {
+                    let rel_c = x - area.x;
                     if let Some(cell) = buf.cell_mut((x, y)) {
                         if cell.bg == Color::Reset {
                             cell.set_bg(theme.bg);
                         }
                         if cell.fg == Color::Reset {
                             cell.set_fg(theme.text);
+                        }
+                        if let Some((start, end)) = sel
+                            && is_in_selection((rel_r, rel_c), start, end)
+                        {
+                            cell.set_bg(theme.selection_bg).set_fg(theme.selection_fg);
                         }
                     }
                 }
@@ -537,6 +611,74 @@ enum FilterState {
     Csi,
 }
 
+fn normalize_selection(a: (u16, u16), b: (u16, u16)) -> ((u16, u16), (u16, u16)) {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+fn is_in_selection(pos: (u16, u16), start: (u16, u16), end: (u16, u16)) -> bool {
+    pos >= start && pos <= end
+}
+
+fn extract_selected_text(screen: &vt100::Screen, a: (u16, u16), b: (u16, u16)) -> String {
+    let ((sr, sc), (er, ec)) = normalize_selection(a, b);
+    let (rows, cols) = screen.size();
+    let mut lines = Vec::new();
+    for r in sr..=er.min(rows.saturating_sub(1)) {
+        let c_start = if r == sr { sc } else { 0 };
+        let c_end = if r == er {
+            ec.min(cols.saturating_sub(1))
+        } else {
+            cols.saturating_sub(1)
+        };
+        let mut line = String::new();
+        for c in c_start..=c_end {
+            if let Some(cell) = screen.cell(r, c) {
+                let s = cell.contents();
+                if s.is_empty() {
+                    if !cell.is_wide_continuation() {
+                        line.push(' ');
+                    }
+                } else {
+                    line.push_str(s);
+                }
+            }
+        }
+        lines.push(line.trim_end().to_string());
+    }
+    lines.join("\n")
+}
+
+fn copy_via_osc52(text: &str) {
+    let encoded = base64_encode(text.as_bytes());
+    let mut stdout = std::io::stdout();
+    let _ = write!(stdout, "\x1b]52;c;{encoded}\x07");
+    let _ = stdout.flush();
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 fn write_to_pty(writer: &Arc<Mutex<Box<dyn Write + Send>>>, bytes: &[u8]) {
     if let Ok(mut w) = writer.lock() {
         let _ = w.write_all(bytes);
@@ -649,5 +791,17 @@ mod tests {
                 PtyQuery::DeviceAttributes,
             ]
         );
+    }
+
+    #[test]
+    fn encodes_base64_and_extracts_selected_text() {
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(base64_encode(b"hi"), "aGk=");
+        assert_eq!(base64_encode(b"abc"), "YWJj");
+
+        let mut parser = Parser::new(4, 20, 0);
+        parser.process(b"hello world\r\nsecond line");
+        let text = extract_selected_text(parser.screen(), (0, 6), (1, 6));
+        assert_eq!(text, "world\nsecond");
     }
 }
