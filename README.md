@@ -2,6 +2,8 @@
 
 A self-contained **Terminal Desktop Environment** written in Rust. Designed for SSH sessions, TTYs, and local terminal emulators, `ssh-dm` runs entirely inside your terminal—never spawning external GUI windows—and gives you Hyprland-style tiling/floating windows, workspaces, and built-in desktop apps.
 
+![ssh-dm screenshot](assets/screenshot.jpg)
+
 ## Features
 
 - **Hybrid Window Manager**: Automatic tiling (`Dwindle`, `Master Left`, `Master Top`, `Columns`, `Rows`, `Grid`), toggleable floating windows (drag titlebars and resize corners with mouse or keyboard), fullscreen mode, and 9 workspaces.
@@ -18,26 +20,32 @@ A self-contained **Terminal Desktop Environment** written in Rust. Designed for 
 ## Installation
 
 ### Pre-built binary (Linux & macOS)
+
 Install the latest release into `~/.local/bin` (override with `INSTALL_DIR=/usr/local/bin`):
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/WilliamSkipper/sshdm/main/install.sh | sh
 ```
 
 Or download and extract an archive directly:
+
 ```bash
 curl -fsSL https://github.com/WilliamSkipper/sshdm/releases/latest/download/ssh-dm-linux-x86_64.tar.gz | tar -xz
 ./ssh-dm
 ```
 
 ### From source
+
 ```bash
 git clone https://github.com/WilliamSkipper/sshdm.git
 cd sshdm
 cargo build --release
 ```
+
 The compiled binary is at `target/release/ssh-dm` (or install globally with `cargo install --path .`).
 
 ### Optional runtime dependencies
+
 - `mpv` & `ffmpeg` / `ffprobe` — required only for Music Player and Video Player playback and spectrogram/cover art extraction.
 
 ## Usage
@@ -51,24 +59,24 @@ ssh-dm --help           # Show CLI options
 
 ## Default Keybindings
 
-| Shortcut | Action |
-|---|---|
-| `Super+T` / `Alt+T` | Open Terminal |
-| `Super+E` / `Alt+E` | Open File Explorer |
-| `Super+C` / `Alt+C` / `F2` | Open Settings |
-| `Super+B` / `Alt+B` | Open Brag (system info) |
-| `Super+A` / `Alt+A` / `Space` | Open App Launcher |
-| `Super+K` / `Alt+K` | Show all keybindings |
-| `Super+Q` / `Alt+Q` | Close focused window |
-| `Super+V` / `Alt+V` | Toggle Floating / Tiled |
-| `Super+F` / `Alt+F` | Toggle Fullscreen |
-| `Super/Alt + Arrows` | Focus window in direction |
-| `Super/Alt + Shift + Arrows` | Move/swap window in direction |
-| `Super/Alt + 1..9` | Switch workspace `1..9` |
-| `Super/Alt + Shift + 1..9` | Move window to workspace `1..9` |
-| `Ctrl+Space` | Leader prefix mode |
-| `F1` | Toggle bottom keyhints bar |
-| `F10` / `Super+Shift+Q` | Quit `ssh-dm` |
+| Shortcut                      | Action                          |
+| ----------------------------- | ------------------------------- |
+| `Super+T` / `Alt+T`           | Open Terminal                   |
+| `Super+E` / `Alt+E`           | Open File Explorer              |
+| `Super+C` / `Alt+C` / `F2`    | Open Settings                   |
+| `Super+B` / `Alt+B`           | Open Brag (system info)         |
+| `Super+A` / `Alt+A` / `Space` | Open App Launcher               |
+| `Super+K` / `Alt+K`           | Show all keybindings            |
+| `Super+Q` / `Alt+Q`           | Close focused window            |
+| `Super+V` / `Alt+V`           | Toggle Floating / Tiled         |
+| `Super+F` / `Alt+F`           | Toggle Fullscreen               |
+| `Super/Alt + Arrows`          | Focus window in direction       |
+| `Super/Alt + Shift + Arrows`  | Move/swap window in direction   |
+| `Super/Alt + 1..9`            | Switch workspace `1..9`         |
+| `Super/Alt + Shift + 1..9`    | Move window to workspace `1..9` |
+| `Ctrl+Space`                  | Leader prefix mode              |
+| `F1`                          | Toggle bottom keyhints bar      |
+| `F10` / `Super+Shift+Q`       | Quit `ssh-dm`                   |
 
 ## Configuration
 
@@ -83,4 +91,3 @@ Configuration is automatically created and saved at:
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
