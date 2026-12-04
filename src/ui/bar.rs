@@ -18,6 +18,7 @@ pub struct TopBarState<'a> {
     pub wm: &'a WindowManager,
     pub theme: &'a ThemePalette,
     pub leader_active: bool,
+    pub passthrough_active: bool,
     pub show_sys_stats: bool,
     pub stats: &'a SysStats,
 }
@@ -90,6 +91,15 @@ pub fn render_top_bar(
 
     // Build right-aligned status segments first to know remaining center space.
     let mut right_items: Vec<(String, Style)> = Vec::new();
+    if state.passthrough_active {
+        right_items.push((
+            " PASSTHROUGH (F12) ".to_string(),
+            Style::default()
+                .bg(theme.warning)
+                .fg(theme.bar_bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     if leader_active {
         right_items.push((
             " LEADER ".to_string(),

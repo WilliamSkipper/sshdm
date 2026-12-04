@@ -7,6 +7,7 @@ pub struct InputRouter {
     bindings: Vec<(KeyChord, Action)>,
     leader: Option<KeyChord>,
     pub leader_active: bool,
+    pub passthrough: bool,
     enable_super: bool,
     enable_alt: bool,
     azerty_mode: bool,
@@ -46,6 +47,7 @@ impl InputRouter {
             bindings,
             leader,
             leader_active: false,
+            passthrough: false,
             enable_super: config.general.enable_super,
             enable_alt: config.general.enable_alt,
             azerty_mode: config.general.azerty_mode,
@@ -55,6 +57,25 @@ impl InputRouter {
     pub fn route(&mut self, event: &KeyEvent) -> RouteResult {
         // Ignore key release/repeat if Kitty flags ever emit them unexpectedly.
         if event.kind == KeyEventKind::Release {
+            return RouteResult::PassThrough;
+        }
+
+        // In passthrough mode, forward every key to the focused app except TogglePassthrough.
+        if self.passthrough {
+            for (chord, action) in &self.bindings {
+                if *action != Action::TogglePassthrough {
+                    continue;
+                }
+                if !self.enable_super && chord.modifiers.contains(KeyModifiers::SUPER) {
+                    continue;
+                }
+                if !self.enable_alt && chord.modifiers.contains(KeyModifiers::ALT) {
+                    continue;
+                }
+                if chord.matches(event) {
+                    return RouteResult::Action(Action::TogglePassthrough);
+                }
+            }
             return RouteResult::PassThrough;
         }
 
@@ -280,6 +301,38 @@ mod tests {
         assert_eq!(
             router.route(&azerty_move_7),
             RouteResult::Action(Action::MoveToWorkspace7)
+        );
+    }
+
+    #[test]
+    fn passthrough_forwards_wm_keys_except_toggle() {
+        let cfg = Config::default();
+        let mut router = InputRouter::from_config(&cfg);
+        let f12 = KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE);
+        let alt_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT);
+        let alt_1 = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT);
+        let f10 = KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE);
+        let leader = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL);
+        let alt_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT);
+
+        assert_eq!(
+            router.route(&f12),
+            RouteResult::Action(Action::TogglePassthrough)
+        );
+
+        router.passthrough = true;
+        assert_eq!(router.route(&alt_t), RouteResult::PassThrough);
+        assert_eq!(router.route(&alt_1), RouteResult::PassThrough);
+        assert_eq!(router.route(&f10), RouteResult::PassThrough);
+        assert_eq!(router.route(&leader), RouteResult::PassThrough);
+        assert!(!router.leader_active);
+        assert_eq!(
+            router.route(&f12),
+            RouteResult::Action(Action::TogglePassthrough)
+        );
+        assert_eq!(
+            router.route(&alt_p),
+            RouteResult::Action(Action::TogglePassthrough)
         );
     }
 }

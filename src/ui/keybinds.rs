@@ -81,6 +81,10 @@ impl KeybindsOverlay {
             ("Super+A / Alt+A / Space", "Open App Launcher"),
             ("Super+K / Alt+K", "Toggle this Keybinds view"),
             ("F1", "Toggle bottom keyhints bar"),
+            (
+                "F12 / Super+P / Alt+P",
+                "Toggle Input Passthrough (nested ssh-dm)",
+            ),
             ("F10 / Super+Shift+Q", "Quit ssh-dm"),
             ("", ""),
             ("WINDOWS & WORKSPACES", ""),

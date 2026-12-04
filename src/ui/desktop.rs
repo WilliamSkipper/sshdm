@@ -377,6 +377,12 @@ impl DesktopApp {
                 self.config.appearance.show_keyhints = !self.config.appearance.show_keyhints;
                 let _ = self.config.save();
             }
+            Action::TogglePassthrough => {
+                self.router.passthrough = !self.router.passthrough;
+                self.router.leader_active = false;
+                self.keybinds_overlay.close();
+                self.launcher.close();
+            }
             Action::FocusLeft => self.focus_dir(Direction::Left),
             Action::FocusDown => self.focus_dir(Direction::Down),
             Action::FocusUp => self.focus_dir(Direction::Up),
@@ -437,7 +443,9 @@ impl DesktopApp {
     fn apply_config(&mut self, cfg: Config) {
         let _ = cfg.save();
         write_theme_prompt_files(&cfg.theme_palette());
+        let passthrough = self.router.passthrough;
         self.router = InputRouter::from_config(&cfg);
+        self.router.passthrough = passthrough;
         self.config = cfg.clone();
         for app in self.apps.values_mut() {
             match app {
@@ -522,6 +530,9 @@ impl DesktopApp {
     pub fn close_window(&mut self, id: WindowId) {
         self.wm.remove_window(id);
         self.apps.remove(&id);
+        if self.wm.focused_window().is_none() {
+            self.router.passthrough = false;
+        }
     }
 
     pub fn render(&mut self, frame: &mut Frame) {
@@ -563,6 +574,7 @@ impl DesktopApp {
                 wm: &self.wm,
                 theme: &theme,
                 leader_active: self.router.leader_active,
+                passthrough_active: self.router.passthrough,
                 show_sys_stats: self.config.appearance.show_sys_stats,
                 stats: &self.sys_stats,
             },

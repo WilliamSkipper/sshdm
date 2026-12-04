@@ -76,6 +76,7 @@ ssh-dm --help           # Show CLI options
 | `Super/Alt + Shift + 1..9`    | Move window to workspace `1..9` |
 | `Ctrl+Space`                  | Leader prefix mode              |
 | `F1`                          | Toggle bottom keyhints bar      |
+| `F12` / `Super+P` / `Alt+P`   | Toggle Input Passthrough (nested) |
 | `F10` / `Super+Shift+Q`       | Quit `ssh-dm`                   |
 
 ## Configuration
